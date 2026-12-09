@@ -1,0 +1,30 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        node: [20, 22]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: main plugin test suite
+        run: npm test
+      - name: console sub-bundle test suite
+        run: node plugins/dsh-ctf-console/test/run.mjs
+      - name: offline install self-check
+        run: node scripts/check-install.mjs
+      - name: shell and python asset syntax
+        if: runner.os == 'Linux'
+        run: |
+          bash -n assets/scripts/*.sh
+          python3 -m py_compile assets/scripts/flag_check.py

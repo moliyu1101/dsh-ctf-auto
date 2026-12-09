@@ -1,0 +1,12 @@
+# dsh-ctf-console —— 作战大屏只读扩展（宿主平面）
+#
+# 只读：不注册任何写工具、不修改主插件 state.json、不写题目目录。
+# 数据源为主插件状态库快照（JSON），按工作区严格过滤，跨区只给统计。
+- insert:
+    - id: dsh-ctf-console
+      name: '@dsh-external/dsh-ctf-console'
+      config:
+        # 主插件 state.json 路径；留空 = ~/.dsh/ctf-auto/state.json
+        statePath: ''
+        # 默认时间范围：24h / 7d / 30d / all
+        defaultRange: 'all'

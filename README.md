@@ -21,6 +21,9 @@
 - **记忆层**：解出题后自动沉淀**结构化打法卡**（识别特征 / 前置 / 步骤+命令 / 载荷 / 坑 / 验证 / 置信度 / 复用效果），下次遇到相似题按相似度召回并注入提示词。
 - **复盘交付**：Markdown 报告、单题 Writeup、包含脚本/产物的 tar.gz 打包。
 - **可移植打包**：自带题型卡、角色卡、脚本和测试；外部 `ctf-solver` 技能目录缺失时仍可加载自带题型卡。
+- **REDTEAM 大屏（三段视图）**：第 9 个标签，对齐上游 `dsh-redteam-model` 的两种大屏形态 —— `作战台`（LIVE 深色指挥台、实时时钟、跨会话只读聚合、模块成果分布、任务流水、风险等级占比）与 `攻击面图谱`（AttackAtlas 四态矩阵、阶段带、目标锚定、双击派单），并保留 `统计台账`（经典 KPI / 分布 / 队列 / flag 台账）。
+- **严格工作区隔离**：会话级作用域缓存、统一写门禁、题目归属强校验、导入按工作区内去重；全局视图只读且 flag/证据脱敏。
+- **可拆分插件**：内置 `dsh-ctf-console` 只读扩展 bundle，可独立安装/卸载，从任意会话查询大屏快照与隔离自检。
 
 ---
 
@@ -48,6 +51,59 @@ flowchart LR
 6. 失败时记录卡点和已试路径，自动换角度重试；退出或崩溃后可由下次启动恢复。
 
 ---
+
+## REDTEAM 大屏（作战台 / 攻击面图谱 / 统计台账）
+
+「大屏」标签是**只读聚合视图**，顶部可切换三段。四个只读端点并发拉取：`dashboard.redteam`、`atlas.summary`、`dashboard.summary`、`scope.check`。
+
+### 1. 作战台（默认，对齐上游 `dsh-redteam-results` 任务台账作战大屏）
+
+深色指挥台自带独立暗色令牌，不随宿主浅/深主题漂移：网格底纹、`LIVE · 15s 轮询` 呼吸灯、每秒推进的实时时钟、中央轨道图、6 张统计卡（题目总数 / 已验证·有效 / 进行中·待验证 / 严重+高危卡点 / 解题率 / 会话数）、`模块成果分布`、`任务流水 · 最新登记`、`风险等级占比` 堆叠条、工作区隔离栅栏与只读工作区索引。
+
+数据层：`lib/redteam.js → buildRedteamScreen()`，端点 `dashboard.redteam`。
+
+### 2. 攻击面图谱（对齐上游 `dsh-attack-atlas`）
+
+| 区块 | 内容 |
+|---|---|
+| 目标锚定 | 目标名 + `(workspace, session, target)` 三键分账键；不同工作区/会话/目标绝不共账 |
+| 阶段带 | `1 题面登记 → 2 模块路由解题 → 3 flag 验证台账 → 4 复盘报告`，状态 `pending / active / done` |
+| 四态 | `已解·flag 验证`（金）/ `已试·卡点`（蓝）/ `不适用 N-A`（灰）/ `未开·预算让位`（红）；另有 `命中中`（青）与 `未测`（暗格）两个非终态 |
+| 战场分区 | 题型模块（核心 8 模块 + 生态 4 模块 + 分诊入口）/ 赛制作战卡 / 纪律与台账，共 9 主类 |
+| 形态 chips | 全部 / Jeopardy / AWD / KotH / 混合赛制，按 `formCategories` 过滤可见主类 |
+| 双击派单 | 双击格子 → `atlas.prompt` 生成只读作战指令 → 复制进当前会话，或显式「登记为本工作区题目」（走 `challenge.add` 统一门禁） |
+
+格子状态**只从题目事实推导**：已验证 flag、尝试次数、卡点、Writeup 产物、题目自带的 `atlas.marks` 显式标注；没有事实依据的格子保持暗格，不做猜测填充。
+
+数据层：`lib/atlas.js → buildAtlas()`，端点 `atlas.summary` / `atlas.prompt`。
+
+### 3. 统计台账（经典视图）
+
+保留原有 `DashboardView`：`dashboard.summary` 提供 8 张 KPI、按模块/状态分布、工作区索引、解题趋势、调度队列、最近事件、flag 台账与隔离状态条。
+
+模型侧另有两个只读工具：`ctf_redteam_screen`、`ctf_atlas_summary`，可在会话内直接查询同一份快照。
+
+### 工作区隔离约束
+
+`scope=all`（聚合索引 / LIVE 跨会话全局）时：作战台任务流水降级为**工作区级聚合行**，不展开其他工作区题目名/事件正文/flag；图谱格子仍只由本工作区事实推导，其他工作区只给统计索引并清空格子引用。切换工作区由会话 cwd 决定，面板不能伪造；派单登记属于写操作，必须满足 `canWrite`。
+
+## 工作区隔离
+
+隔离契约由 `lib/scope.js` 统一实现，**任何写判定都要求双方工作区非空且严格相等**：
+
+1. **作用域缓存按 sessionId 分区**：移除了进程级 `lastWorkspace`。带 `sessionId` 的请求只认该会话的 cwd 或该会话自身的历史缓存；不带 `sessionId` 时只认当前面板绑定会话，绝不回退到别的工作区。
+2. **统一写门禁**：`dispatchPanel` 在分发前对 `PANEL_WRITE_ENDPOINTS` 中的全部端点校验工作区，带题目 id 的端点再做一次 `canWrite` 归属校验；新增端点不会绕过。
+3. **严格过滤**：`visibleChallenges("")` 返回空数组而非全量；`scopeToolToOwnChallenge` 移除了「目标处于 running 即放行」和「工作区为空即放行」两处绕过。
+4. **导入去重按工作区内进行**：A 工作区导入过的平台题不再阻止 B 工作区导入；导入、批量开始/停止在工作区不可解析时直接拒绝。
+5. **全局视图只读**：`state.get(scope=all)`、`dashboard.summary(scope=all)`、`dashboard.redteam(scope=all)`、`atlas.summary(scope=all)` 一律标记 `readonly`，flag 值与 evidence 正文脱敏；`dashboard.redteam` 的任务流水降级为工作区级聚合行，`atlas.summary` 清空格子引用且绝不合并其他工作区格子；`scope.check` 暴露无归属题与越权题计数。
+
+验收方式：
+
+```text
+ctf_console_scope_check()        # 独立插件工具：本区/其他区/无归属计数
+```
+
+或在面板「大屏」页看隔离栅栏与状态条；HTTP 端点为 `scope.check`、`dashboard.summary`、`dashboard.redteam`、`atlas.summary`（派单指令为 `atlas.prompt`，只读）。
 
 ## 安装
 
@@ -96,6 +152,7 @@ npm pack
 
 | 标签 | 用途 |
 |---|---|
+| 大屏 | REDTEAM 作战台（LIVE 深色指挥台）/ AttackAtlas 攻击面图谱 / 统计台账（KPI、分布、趋势、队列与事件流） |
 | 题板 | 题目状态、筛选、分组、工作台、开始/停止/重试 |
 | 平台 | CTFd / 通用平台配置、拉题、导入、提示和提交 |
 | 调度 | 并发队列、运行中尝试、预算和最近完成情况 |
@@ -208,6 +265,7 @@ ctf_platform_import(ids=["uuid-or-id"], start=true)
 - **工作台/检索（主会话和子代理共享）**：`ctf_workbench_list`、`ctf_workbench_read`、`ctf_workbench_write`、`ctf_search`、`ctf_triage`
 - **知识/记忆**：`ctf_kb_import`、`ctf_kb_search`、`ctf_recall`、`ctf_memory_list`、`ctf_memory_distill`
 - **诊断与调度**：`ctf_schedule`、`ctf_target_probe`、`ctf_wsl_run`
+- **REDTEAM 大屏（只读）**：`ctf_redteam_screen`（LIVE 作战台快照）、`ctf_atlas_summary`（AttackAtlas 四态图谱快照）
 
 ### 子代理工具
 
@@ -316,7 +374,24 @@ npm test
 - 知识库、记忆、报告、Writeup、打包、分诊、WSL、靶机探测
 - 打包文件资源和 preset 自带技能卡
 
-当前状态：**182 个测试，182 通过**（全部使用临时目录和 fake/mock 服务，不依赖真实赛事平台）。
+当前状态：**227 个测试，227 通过**（全部使用临时目录和 fake/mock 服务，不依赖真实赛事平台）。其中 `test/core/atlas.test.mjs` 覆盖四态矩阵、阶段带、赛制过滤、目标三键分账与只读脱敏；`test/core/redteam.test.mjs` 覆盖 LIVE 作战台聚合；`test/core/client-redteam.test.mjs` 用最小 React 替身展开三段视图，校验组件渲染不抛错；`test/security/workspace-isolation.test.mjs` 覆盖两个真实 HTTP 面板会话互不串扰。独立控制台插件另有 7 项测试，CI 在 Node 20/22 × Linux/Windows 矩阵执行。
+
+```bash
+npm run check          # 主测试 + 子插件测试 + 离线安装自检
+npm run check:install  # 只跑安装自检（清单/语法/端点/隔离契约/文档）
+```
+
+离线安装自检会校验 bundle 清单、全部 `lib/*.js` 语法、5 个大屏/隔离端点与 2 个只读大屏工具注册、作战台与图谱聚合层及其单测、会话级作用域缓存、子 bundle 清单及其测试、资源与语言包、README 契约。
+
+### 独立控制台插件（可选）
+
+`plugins/dsh-ctf-console` 是随包分发的**只读**扩展 bundle，可单独安装/卸载，不修改主插件状态库：
+
+```text
+plugin_manager action=install_bundle target=<absolute-path>/dsh-ctf-auto/plugins/dsh-ctf-console
+```
+
+安装后新增 `ctf_console_snapshot`、`ctf_console_workspaces`、`ctf_console_scope_check` 三个只读工具，以及 `GET /dsh-ctf-console/{health,snapshot,workspaces,scope}`。详见 `plugins/dsh-ctf-console/README.md`。
 
 静态检查：
 
@@ -337,8 +412,12 @@ lib/
   index.js          Host 入口、工具、Web 路由、平台和看门狗
   orchestrator.js   队列、并发、预算、重试和恢复
   store.js          状态库（原子写入、损坏恢复、上限裁剪）
+  scope.js          工作区作用域唯一权威（严格判定/会话缓存/写端点清单）
+  dashboard.js      经典统计台账聚合层（纯函数）
+  redteam.js        LIVE 任务台账作战大屏聚合层（纯函数）
+  atlas.js          CTF 版 AttackAtlas 四态图谱类目与聚合层（纯函数）
   prompt.js         解题 prompt、flag 提取、结果分类
-  client.js         DSH Web 面板客户端
+  client.js         DSH Web 面板客户端（三段式 REDTEAM 大屏）
   ctfd.js           CTFd 客户端
   platform-*.js     通用平台和自动探测
   workbench.js      单题工作区文件操作
@@ -350,6 +429,9 @@ assets/
   roles/            常驻、solver、recon、reviewer 角色卡
   scripts/          校验、分诊、解压和 WSL 转发脚本
 test/               单元/安全/打包测试 + run-tests.mjs
+scripts/            check-install.mjs 离线安装自检
+plugins/            dsh-ctf-console 只读大屏扩展 bundle
+.github/workflows/  ci.yml（Node 20/22 × Linux/Windows）
 docs/               设计契约、解题操典和差距分析
 ```
 

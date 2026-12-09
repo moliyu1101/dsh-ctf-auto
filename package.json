@@ -26,6 +26,8 @@
     "locale/",
     "docs/",
     "test/",
+    "scripts/",
+    "plugins/",
     "icon.svg",
     "cordis.patch.yml",
     "README.md",
@@ -36,7 +38,10 @@
     "node": ">=20"
   },
   "scripts": {
-    "test": "node test/run-tests.mjs"
+    "test": "node test/run-tests.mjs",
+    "test:console": "node plugins/dsh-ctf-console/test/run.mjs",
+    "check:install": "node scripts/check-install.mjs",
+    "check": "npm test && npm run test:console && npm run check:install"
   },
   "peerDependencies": {
     "@dsh-external/dsh-scanner-tools": "*"

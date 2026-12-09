@@ -642,3 +642,97 @@ export function buildWriteup(challenge, { generatedAt, notes, files }) // → st
   面板设置页「自动化」卡，题板顶栏「全自动跑板」按钮。
 - 实测：真实 DASCTF 已导入 50 题时 `pipeline.run dryRun` 正确返回 0 个新候选（去重生效）；
   `platform.status` 连通（agent 知枭）；配置默认 autoSubmit=true、autoSolveImported=true。
+
+---
+
+## 29. 工作区隔离契约（v0.2，唯一权威 = `lib/scope.js`）
+
+**不变量**：任何写操作都必须满足 `canWrite(请求工作区, 题目工作区).ok === true`；任一工作区为空或不一致一律拒绝。
+
+| 项 | 契约 |
+|---|---|
+| 工作区定义 | 会话 cwd 的规范化绝对路径；题目归属 = `challenge.workspace` 优先，否则从 `<ws>/.ctf-auto/<slug>` 回溯 |
+| 分区键 | `workspaceKey(ws)` = `"ws" + sha256(compareKey(ws)).slice(0,8)`，空值为 `global`；保持 8 位以兼容既有 report/writeup 命名 |
+| 作用域解析 | `workspaceForRequest(payload)`：带 `sessionId` 只认该会话 cwd 或该会话自身缓存；无 `sessionId` 只认当前面板绑定会话。**进程级 `lastWorkspace` 已删除** |
+| 会话缓存 | `createWorkspaceCache()` → `Map<sessionId, workspace>`，`forget()` 可释放 |
+| 读过滤 | `filterByWorkspace(list, ws)`：ws 为空返回 `[]`；`readonlyWorkspaceIndex` 只输出统计；`redactChallenge` 丢弃 statement/notes/facts/events/flags |
+| 写门禁 | `dispatchPanel` 分发前对 `PANEL_WRITE_ENDPOINTS` 统一校验，`PANEL_ID_SCOPED_WRITES` 再校验题目归属；逐点的 `panelWriteDenied` 保留为第二道防线 |
+| 工具面 | `scopeToolToOwnChallenge` / `scopeToolToAccessibleChallenge` 一律走 `canWrite`；已移除「目标 running 即放行」「任一侧为空即放行」 |
+| 批量与导入 | `startChallenges` / `stopChallenges` 的候选池改为 `visibleChallenges(ws)`；`platformImport` 去重只在本工作区内进行，工作区不可解析时拒绝导入 |
+| 全局视图 | `state.get(scope=all)` 返回 `readonly:true`，`aggregates.ledger` 的 flag 与 evidence 置空；`dashboard.summary(scope=all)` 返回 `scope:"readonly-all"` 并强制脱敏 |
+
+**新增端点**（只读）：
+
+- `dashboard.summary({ range, scope, redact })` → `lib/dashboard.js: buildDashboard()`，输入必须是已按工作区过滤的题目列表。
+- `scope.check({})` → 工作区、分区键、策略、缓存会话数、本区/其他区/无归属计数、6 项检查结果。
+
+**独立插件**：`plugins/dsh-ctf-console`（`@dsh-external/dsh-ctf-console`）只读消费主状态库，注册
+`ctf_console_snapshot` / `ctf_console_workspaces` / `ctf_console_scope_check` 与 `GET /dsh-ctf-console/*`。
+它不注册写工具、不写任何文件，因此不会成为新的跨工作区冲突源。
+
+## 30. 作战大屏（第 9 个标签）
+
+- 面板：`lib/client.js` 的 `TABS[0] = dashboard`、`DashboardView` 组件；样式复用 `--dct-*` 令牌与 `dsh-ctf-kpis` / `dsh-ctf-pad` / `dsh-ctf-bar*`，新增 `dsh-ctf-dash*` 类。
+- 数据：`dashboard.summary` + `scope.check` 并发拉取；切换时间范围或视图模式时重新装配；`refreshCurrent()` 同步刷新。
+- 视图模式：`workspace`（默认，严格本区）/ `all`（跨工作区只读聚合 + 脱敏）。工作区索引**只读、不可点击切换**——切换工作区必须由会话 cwd 决定。
+- 组件区块：隔离状态条、8 张 KPI、模块分布、状态分布、工作区索引、解题趋势、调度队列、最近事件、flag 台账。
+- 回归：`test/core/scope.test.mjs`、`test/core/dashboard.test.mjs`、`test/security/workspace-isolation.test.mjs`；`npm run check` 覆盖主测试 + 子插件测试 + 离线安装自检。
+
+---
+
+## 31. REDTEAM 大屏（作战台 + AttackAtlas 攻击面图谱，v0.3）
+
+对齐上游 `dsh-redteam-model` 的两种大屏形态，把第 9 个标签从单一 KPI 面板升级为三段视图。上游依据：
+
+- `plugins/dsh-redteam-results/lib/client.js`：`REDTEAM 任务台账作战大屏` / `GLOBAL LEDGER · 九模式跨会话聚合` / `LIVE · 跨会话全局` / 实时时钟 / `setInterval(load, 15000)` / 模式成果分布 / 任务流水 / 风险等级占比。
+- `plugins/dsh-attack-atlas/lib/taxonomy.js`：`CELL_STATES = tested-found / tested-clear / na / budget-stop`、`STAGE_STATES`、CTF 模式四阶段、三战场分区、`formCategories`、按 `(session, mode, target)` 三键分账。
+
+### 数据层（均为纯函数、无 IO、无宿主依赖）
+
+| 模块 | 入口 | 职责 |
+|---|---|---|
+| `lib/redteam.js` | `buildRedteamScreen()` / `LIVE_TICK_MS` | 复用 `buildDashboard()`，输出 LIVE 统计卡、模块成果分布、风险占比堆叠、任务流水、工作区只读索引与隔离策略 |
+| `lib/atlas.js` | `buildAtlas()` / `atlasPartitionKey()` / `stateOfChallenge()` / `cellsOfChallenge()` / `atlasDispatchPrompt()` / `validateAtlasTaxonomy()` | CTF 类目体系（9 主类 / 3 战场 / 4 阶段 / 5 形态）、四态点亮、阶段带、目标锚定、派单指令 |
+
+**四态映射**（严格从题目事实推导，无事实即暗格）：
+
+| 状态 | 判据 |
+|---|---|
+| `tested-found` | 已验证 flag 或 `status=solved`，或已产出 Writeup / 报告 |
+| `tested-clear` | 有尝试记录 / `stuck`，但无已验证 flag |
+| `budget-stop` | `failed`，或 `stopped` 且尝试次数已达 `maxAttempts` |
+| `na` | 仅由题目自带 `atlas.state` 或 `atlas.marks` 显式标注（附原因） |
+| `in-progress` | `running` / `queued`（非终态，展示用） |
+| `untested` | 无上述事实（暗格） |
+
+同格多题按 `found > in-progress > clear > budget-stop > na > untested` 合并。除题型主格外，按可观测事实点亮 `triage-solve/triage`、`ledger-writeup/board-gate`、`discipline/flag-real`、`ledger-writeup/flag-gate`、`strategy/stuck`、`ledger-writeup/writeup` 等纪律/台账格。
+
+### 端点与工具（全部只读）
+
+| 名称 | 通道 | 说明 |
+|---|---|---|
+| `dashboard.redteam` | 面板 POST / 工具 `ctf_redteam_screen` | LIVE 作战台快照；`scope=all` 时任务流水降级为工作区级聚合行 |
+| `atlas.summary` | 面板 POST / 工具 `ctf_atlas_summary` | 四态矩阵、阶段带、形态过滤、目标分账键、只读工作区索引 |
+| `atlas.prompt` | 面板 POST | 双击派单，只生成作战指令文本，**不写任何状态** |
+| `challenge.add` | 既有写端点 | 「登记为本工作区题目」复用既有统一写门禁，未新增写入口 |
+
+`scope.check` 追加 `atlas-partition` 检查项，运行 `validateAtlasTaxonomy()` 校验类目完整性。
+
+### 工作区隔离不变量（新增视图同样适用）
+
+1. `buildAtlas` 对 `challenges` 再执行一次 `filterByWorkspace`，调用方误传全量也不会把其他工作区题目算进格子。
+2. 分账键 `atlasPartitionKey(workspace, sessionId, target)` = `workspaceKey(ws) / slug(session) / slug(target)`；不同工作区 / 会话 / 目标绝不共账。
+3. `scope=all` 时：作战台任务流水只给工作区级聚合行（不含题目名/flag/事件正文）；图谱 `challenges` 仍只取 `visibleChallenges(ws)`，`refs` 清空，其他工作区只出现在 `targets` 统计索引。
+4. 派单指令生成是只读的；真正登记题目走 `challenge.add`，由 `PANEL_WRITE_ENDPOINTS` 统一门禁与 `canWrite` 约束。
+5. `DashboardScreen` 三段视图共用一次四端点并发拉取；切换工作区仍只能由会话 cwd 决定，索引不可点击切换。
+
+### 客户端
+
+- `TABS[0]` 保持 `dashboard`，`desc` 改为三段视图说明。
+- 新增 `DASH_MODES`（`ops` / `atlas` / `classic`）、`OpsView`、`AtlasView`、`DashboardScreen`；保留 `DashboardView` 作为经典统计台账。
+- 新增 `--ops-*` 暗色令牌与 `dsh-ctf-ops*` / `dsh-ctf-atlas*` 样式：网格底纹、LIVE 呼吸灯、轨道图、四态色板、阶段带、虚线子项格、派单卡。暗色令牌定义在 `.dsh-ctf-ops` 作用域内，不污染 `--dct-*` 全局令牌。
+- 实时时钟 `setInterval(..., 1000)`，LIVE 数据 `setInterval(..., 15000)`；离开标签或视图卸载时清理定时器。
+
+### 回归
+
+`test/core/atlas.test.mjs`（10 项）、`test/core/redteam.test.mjs`（5 项）、`test/core/client-redteam.test.mjs`（4 项：最小 React 替身展开 `OpsView` / `AtlasView` / `DashboardScreen` / `DashboardView`，检查不抛错且关键样式类齐全）、`test/security/workspace-isolation.test.mjs`（新增 2 项 HTTP 面板隔离）。主套件 **227/227 通过**，子插件 7/7，离线安装自检 10/10；`npm run check` 串联三者。

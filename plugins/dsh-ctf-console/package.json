@@ -1,0 +1,29 @@
+{
+  "name": "@dsh-external/dsh-ctf-console",
+  "version": "0.1.0",
+  "description": "CTF 作战大屏只读扩展：跨会话/跨工作区聚合快照与隔离自检，绝不写入主插件状态库。",
+  "type": "module",
+  "main": "./lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/",
+    "test/",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node test/run.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}
