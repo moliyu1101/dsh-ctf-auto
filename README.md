@@ -126,6 +126,22 @@ ctf_console_scope_check()        # 独立插件工具：本区/其他区/无归�
 
 策略只决定「谁先拿到槽位」，不停止、不淘汰任何题目；`fifo` 模式与改动前完全一致。比赛窗口按工作区保存在 `<ws>/.ctf-auto/contest.json`，不会跨工作区覆盖。
 
+## 一题一会话与并行 worker
+
+执行模型从「父会话直派子代理」升级为三层：
+
+```text
+用户主会话（题板 / 策略 / 配置）
+  └─ 题会话：每题一个，sessionId 持久化在题目上，cwd = 题目录
+       └─ worker 子智能体：题会话内并行派发，cwd = 同一题目录
+```
+
+- **题会话**：`challenge.sessionId` 在首次 `startActivation` 成功后登记并落盘；`ctf_solve_status` 与题板摘要可查看。独立复核（reviewer）不覆盖该 id。停止/移除题目或会话时，题会话与全部 worker 一并中断。
+- **`ctf_spawn_worker`**：仅题会话可调用。一次可提交多个互补子任务（侦察 / 附件分析 / 加密识别 / 独立复核等），默认最多 2 个并发、单次 4 个任务、单 worker 超时 10 分钟（设置页可改；`workerMode=off` 可关闭）。
+- **严格边界**：worker 与题会话共用题目录与工作区归属；worker 只能操作当前题，`ctf_spawn_worker` 内禁止递归派生；会话身份优先于 cwd 声明，无法通过伪造 cwd 跨题派发。
+- **结果闭环**：worker 结论写入 `<题目录>/workers/<n>.md` 并登记到 `challenge.workers` 与事件流。worker 输出只是待验证材料；由题会话汇总、独立验证后调用 `ctf_flag_record`，不采信未经验证的 flag。
+- **提示词**：`workerMode=on` 时解题 prompt 自动注入「并行 worker」段，说明分工、并发上限与验证纪律；关闭后退回原有单代理行为。
+
 ## 安装
 
 ### 前提
@@ -292,6 +308,7 @@ ctf_platform_import(ids=["uuid-or-id"], start=true)
 
 子代理按 `cwd` 绑定到当前题目，只能使用：
 
+- **题会话专属**：`ctf_spawn_worker`（仅题会话可派发 worker；worker 会话本身不可再调用）
 - 自己的工作台：`ctf_workbench_list`、`ctf_workbench_read`、`ctf_workbench_write`
 - 自己的附件分诊和目标探测：`ctf_triage`、`ctf_target_probe`
 - 自己的题板检索：`ctf_search`
@@ -395,7 +412,7 @@ npm test
 - 知识库、记忆、报告、Writeup、打包、分诊、WSL、靶机探测
 - 打包文件资源和 preset 自带技能卡
 
-当前状态：**251 个测试，251 通过**（全部使用临时目录和 fake/mock 服务，不依赖真实赛事平台）。其中 `test/core/strategy.test.mjs` 覆盖四态之外的队列排序、收官阶段、卡点让位与目标分账隔离；`test/core/orchestrator-priority.test.mjs` 覆盖真实编排器的选队、策略上下文容错与快照过滤；`test/platform/memory.test.mjs` 覆盖时间衰减；`test/security/workspace-isolation.test.mjs` 覆盖调度快照 / 会话删除 / 比赛窗口 / 优先级的跨会话隔离。独立控制台插件另有 7 项测试，CI 在 Node 20/22 × Linux/Windows 矩阵执行。
+当前状态：**263 个测试，263 通过**（全部使用临时目录和 fake/mock 服务，不依赖真实赛事平台）。其中 `test/core/strategy.test.mjs` 覆盖四态之外的队列排序、收官阶段、卡点让位与目标分账隔离；`test/core/orchestrator-priority.test.mjs` 覆盖真实编排器的选队、策略上下文容错与快照过滤；`test/platform/memory.test.mjs` 覆盖时间衰减；`test/security/workspace-isolation.test.mjs` 覆盖调度快照 / 会话删除 / 比赛窗口 / 优先级的跨会话隔离。独立控制台插件另有 7 项测试，CI 在 Node 20/22 × Linux/Windows 矩阵执行。
 
 ```bash
 npm run check          # 主测试 + 子插件测试 + 离线安装自检
@@ -438,6 +455,7 @@ lib/
   redteam.js        LIVE 任务台账作战大屏聚合层（纯函数）
   atlas.js          CTF 版 AttackAtlas 四态图谱类目与聚合层（纯函数）
   strategy.js       比赛策略层：队列排序 / 收官阶段 / 擅长模块（纯函数）
+  workers.js        题会话 worker 派发：权限判定 / 任务拆分 / 提示词（纯函数）
   prompt.js         解题 prompt、flag 提取、结果分类
   client.js         DSH Web 面板客户端（三段式 REDTEAM 大屏）
   ctfd.js           CTFd 客户端

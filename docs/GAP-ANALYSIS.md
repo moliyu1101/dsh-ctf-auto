@@ -245,6 +245,7 @@ Token 级成本不可得：子代理 `startActivation` 的 done 只回 `{stopRea
 | 作战大屏 + AttackAtlas 图谱（两种上游大屏形态） | ✅ | `lib/redteam.js` / `lib/atlas.js` / 面板三段视图 / DESIGN §31 |
 | 严格工作区隔离（会话缓存 / 统一写门禁 / 只读脱敏） | ✅ | `lib/scope.js` / DESIGN §29 |
 | 比赛策略层（分值/擅长调度、卡点让位、收官纪律、比赛窗口） | ✅ | `lib/strategy.js` / DESIGN §32 |
+| 一题一会话 + 会话内并行 worker（会话身份优先、递归防护） | ✅ | `lib/workers.js` / `ctf_spawn_worker` / DESIGN §33 |
 | 调度/会话删除/刷新/拉新去重的隔离补漏 | ✅ | DESIGN §32.1 |
 | 记忆时间衰减 | ✅ | `lib/memory.js: memoryFreshness` / DESIGN §32.4 |
 | 独立只读子插件、离线安装自检、CI 矩阵 | ✅ | `plugins/dsh-ctf-console` / `scripts/check-install.mjs` / `.github/workflows/ci.yml` |

@@ -55,9 +55,9 @@ check("核心模块存在", () => {
 	for (const rel of [
 		"lib/index.js", "lib/client.js", "lib/store.js", "lib/orchestrator.js",
 		"lib/scope.js", "lib/dashboard.js", "lib/redteam.js", "lib/atlas.js",
-		"lib/strategy.js", "lib/preset.js", "lib/workbench.js"
+		"lib/strategy.js", "lib/workers.js", "lib/preset.js", "lib/workbench.js"
 	]) exists(rel);
-	return "11 个核心模块";
+	return "12 个核心模块";
 });
 
 check("运行时语法（全部 lib + 子插件）", () => {
@@ -127,6 +127,29 @@ check("比赛策略层与隔离补漏", () => {
 	return "优先级选队 / 收官纪律 / 比赛窗口 / 记忆衰减 / 调度隔离";
 });
 
+check("题会话与并行 worker 执行模型", () => {
+	const workers = fs.readFileSync(exists("lib/workers.js"), "utf8");
+	for (const fn of ["canDispatchWorker", "normalizeWorkerTasks", "buildWorkerPrompt", "buildSwarmSection"]) {
+		assert(workers.includes(`export function ${fn}`), `缺少 worker 函数 ${fn}`);
+	}
+	assert(workers.includes("不能再派生 worker"), "缺少递归防护文案");
+	const index = fs.readFileSync(exists("lib/index.js"), "utf8");
+	assert(index.includes('name: "ctf_spawn_worker"'), "ctf_spawn_worker 工具未注册");
+	assert(index.includes("async function spawnWorkersOnChallenge"), "缺少 worker 派发实现");
+	assert(index.includes("function interruptWorkers"), "缺少 worker 生命周期收口");
+	assert(index.includes("challengeSessionIds.add"), "题会话 id 未登记");
+	assert(index.includes("workerSessionIds.add"), "worker 会话 id 未登记");
+	const store = fs.readFileSync(exists("lib/store.js"), "utf8");
+	assert(store.includes("challenge.sessionId"), "题会话 id 未持久化");
+	assert(store.includes("normalizeWorkers(challenge.workers)"), "worker 记录未持久化");
+	const prompt = fs.readFileSync(exists("lib/prompt.js"), "utf8");
+	assert(prompt.includes("buildSwarmSection(cfg)"), "worker 指引未注入解题 prompt");
+	const client = fs.readFileSync(exists("lib/client.js"), "utf8");
+	assert(client.includes("题会话并行 worker"), "设置页缺少 worker 配置");
+	for (const rel of ["test/core/workers.test.mjs", "test/security/challenge-session.test.mjs"]) exists(rel);
+	return "一题一会话 / 并行 worker / 递归防护 / 生命周期";
+});
+
 check("REDTEAM 大屏与图谱聚合层", () => {
 	const atlas = fs.readFileSync(exists("lib/atlas.js"), "utf8");
 	const redteam = fs.readFileSync(exists("lib/redteam.js"), "utf8");
@@ -173,11 +196,11 @@ check("文档契约", () => {
 	const readme = fs.readFileSync(exists("README.md"), "utf8");
 	for (const keyword of [
 		"大屏", "工作区隔离", "dsh-ctf-console", "scope.check", "AttackAtlas", "作战台",
-		"队列策略", "比赛窗口", "记忆衰减", "contest.set"
+		"队列策略", "比赛窗口", "记忆衰减", "contest.set", "一题一会话", "ctf_spawn_worker"
 	]) {
 		assert(readme.includes(keyword), `README 缺少「${keyword}」`);
 	}
-	return "README 覆盖大屏 / 比赛策略 / 隔离 / 子插件";
+	return "README 覆盖大屏 / 比赛策略 / 题会话 / 隔离 / 子插件";
 });
 
 const width = Math.max(...checks.map((c) => c.name.length));

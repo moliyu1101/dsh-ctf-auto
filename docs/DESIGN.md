@@ -781,3 +781,48 @@ export function buildWriteup(challenge, { generatedAt, notes, files }) // → st
 ### 32.5 验证
 
 新增 `test/core/strategy.test.mjs`（13 项）、`test/core/orchestrator-priority.test.mjs`（6 项）、2 项记忆衰减测试、4 项 HTTP 隔离回归、1 项 CTFd `solves` 透传断言；`test/platform/ctfd.test.mjs` 的节流测试改用 5 秒间隔（mock sleep）消除并行负载下的偶发失败。主套件 **251/251 通过**，子插件 7/7，离线安装自检 11/11。
+
+---
+
+## 33. 一题一会话与并行 worker（v0.5）
+
+### 33.1 执行模型
+
+```text
+用户主会话（题板/策略/配置）
+  └─ 题会话：每题一个，challenge.sessionId 持久化，cwd = 题目录
+       └─ worker 子智能体：题会话内并行派发，cwd = 同一题目录
+```
+
+与旧模型的差别：旧模型是父会话每次 attempt 直接 `startActivation` 一个 solver 子代理、会话随 attempt 结束；新模型把 solver 子会话**登记为题会话**（`challenge.sessionId`），并允许它作为父会话继续派生 worker。
+
+### 33.2 数据
+
+- `store.normalizeChallenge` 新增 `sessionId: string` 与 `workers: normalizeWorkers(...)`；`addChallenge` 初始化为空，随 state.json 原子落盘。
+- 题会话登记发生在 `spawnAttempt` 成功拿到 `activation.childId` 之后，条件是正式解题 attempt（`n > 0` 且 role ≠ reviewer）；独立复核不覆盖题会话 id。
+- `summaryOf` 输出 `sessionId` 与 `workers: summarizeWorkers(...)`；`detailOf` 返回完整 worker 记录（含 sessionId）。
+
+### 33.3 工具 `ctf_spawn_worker`
+
+- 注册为模型工具，**仅 `origin=subagent` 且能定位当前题**时可用；主会话调用返回明确拒绝。
+- 权限链：`isSubagentExec` → `ownChallengeOfExec` → `canDispatchWorker`。后者检查：worker 会话不得递归派生；`challenge.sessionId` 必须与当前会话一致（旧数据无 id 时当前解题会话自动登记）；并发未达 `workerConcurrency` 上限。
+- 派发：`sub.startActivation({ provider:"spawn", request:{ prompt, parent: exec.agent, cwd: ch.dir, agentPreset }, delivery:"parent" })`；worker 会话 id 同时登记到 `workerSessionIds` 与 `childSessionChallenge`，因此 worker 可使用题目级工具（workbench / flag_record 等），但不能派生 worker。
+- 完成：`Promise.race(activation.result, timeout)`；超时主动 `interrupt`；结果写入 `<题目录>/workers/<n>.md`，状态写回 `challenge.workers` 并追加题目事件。
+- 生命周期：`interruptWorkers(challengeId)` 在 `stopChallenge` / `removeChallenge` / `removeSession` 时中断全部 worker 并把 running 记录标记为 aborted。
+
+### 33.4 提示词与配置
+
+`lib/workers.js: buildSwarmSection()` 在 `workerMode !== "off"` 时由 `buildAttemptPrompt` 注入，说明分工原则、并发/超时上限、结果汇总与「worker 输出只是待验证材料」。worker 自己的 prompt（ `buildWorkerPrompt` ）强制：只做单一子任务、同题目录、禁止再派生、不猜 flag、结果写盘。
+
+| 配置 | 默认 | 说明 |
+|---|---|---|
+| `workerMode` | `on` | `off` 时工具拒绝且 prompt 不注入，退回单代理行为 |
+| `workerConcurrency` | 2 | 同题同时运行的 worker 数（1–6） |
+| `workerTimeoutMs` | 600000 | 单 worker 超时（1–60 分钟） |
+| `workerMaxTasks` | 4 | 单次调用最多提交的 task 数（1–8） |
+
+编排器同步接收这些字段（用于 prompt 注入）；实际派发由宿主工具执行，编排器不感知 worker 细节，attempt 的预算/超时/重试语义保持不变。
+
+### 33.5 验证
+
+`test/core/workers.test.mjs`（8 项）覆盖归一化、递归/并发/归属判定、任务拆分、worker 与 swarm 提示词、状态库持久化；`test/security/challenge-session.test.mjs`（4 项）用假 subagents 服务跑通工具全链路：题会话派发、结果落盘、worker 递归拒绝、主会话拒绝、会话身份优先于 cwd、任务上限与停止收口。主套件 **263/263 通过**，子插件 7/7，离线安装自检 **12/12**。
