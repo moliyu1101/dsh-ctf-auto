@@ -55,9 +55,9 @@ check("核心模块存在", () => {
 	for (const rel of [
 		"lib/index.js", "lib/client.js", "lib/store.js", "lib/orchestrator.js",
 		"lib/scope.js", "lib/dashboard.js", "lib/redteam.js", "lib/atlas.js",
-		"lib/preset.js", "lib/workbench.js"
+		"lib/strategy.js", "lib/preset.js", "lib/workbench.js"
 	]) exists(rel);
-	return "10 个核心模块";
+	return "11 个核心模块";
 });
 
 check("运行时语法（全部 lib + 子插件）", () => {
@@ -74,7 +74,10 @@ check("运行时语法（全部 lib + 子插件）", () => {
 
 check("大屏与隔离端点已注册", () => {
 	const index = fs.readFileSync(exists("lib/index.js"), "utf8");
-	for (const ep of ["dashboard.summary", "dashboard.redteam", "atlas.summary", "atlas.prompt", "scope.check"]) {
+	for (const ep of [
+		"dashboard.summary", "dashboard.redteam", "atlas.summary", "atlas.prompt",
+		"strategy.summary", "contest.get", "contest.set", "challenge.priority", "scope.check"
+	]) {
 		assert(index.includes(`endpoint === "${ep}"`), `缺少 ${ep} 端点`);
 	}
 	assert(index.includes("PANEL_WRITE_ENDPOINTS.has(endpoint)"), "缺少统一写门禁");
@@ -91,7 +94,37 @@ check("大屏与隔离端点已注册", () => {
 		assert(client.includes(`request("${ep}"`), `客户端未调用 ${ep}`);
 	}
 	assert(client.includes("LIVE"), "缺少 LIVE 作战台语义");
-	return "5 个端点 + 2 个只读工具 + 4 个视图组件 + 统一门禁";
+	return "9 个端点 + 2 个只读工具 + 4 个视图组件 + 统一门禁";
+});
+
+check("比赛策略层与隔离补漏", () => {
+	const strategy = fs.readFileSync(exists("lib/strategy.js"), "utf8");
+	for (const fn of ["normalizeContest", "contestPhase", "moduleAffinity", "rankQueue", "pickNext"]) {
+		assert(strategy.includes(`export function ${fn}`), `缺少策略函数 ${fn}`);
+	}
+	assert(strategy.includes("QUEUE_MODES"), "缺少队列模式定义");
+	const orch = fs.readFileSync(exists("lib/orchestrator.js"), "utf8");
+	assert(orch.includes("function pickQueued"), "pump 未接入优先级选队");
+	assert(orch.includes("setStrategyContext"), "策略上下文未注入编排器");
+	assert(orch.includes("queueMode"), "缺少 queueMode 配置");
+	const memory = fs.readFileSync(exists("lib/memory.js"), "utf8");
+	assert(memory.includes("export function memoryFreshness"), "缺少记忆时间衰减");
+	const scope = fs.readFileSync(exists("lib/scope.js"), "utf8");
+	for (const ep of ["session.remove", "contest.set", "challenge.priority"]) {
+		assert(scope.includes(`"${ep}"`), `${ep} 未纳入写端点清单`);
+	}
+	const index = fs.readFileSync(exists("lib/index.js"), "utf8");
+	assert(index.includes("function scheduleSummary(p = {}, workspaceOverride = \"\")"), "调度快照仍泄漏全局队列");
+	assert(index.includes("orchestrator.snapshot({ filter: inScope })"), "调度快照未按工作区过滤");
+	assert(index.includes("function removeSession(payload)"), "缺少会话删除实现");
+	const client = fs.readFileSync(exists("lib/client.js"), "utf8");
+	for (const key of ["队列策略", "比赛窗口", "记忆衰减半衰期", "dsh-ctf-contestbar"]) {
+		assert(client.includes(key), `客户端缺少「${key}」`);
+	}
+	for (const rel of [
+		"test/core/strategy.test.mjs", "test/core/orchestrator-priority.test.mjs"
+	]) exists(rel);
+	return "优先级选队 / 收官纪律 / 比赛窗口 / 记忆衰减 / 调度隔离";
 });
 
 check("REDTEAM 大屏与图谱聚合层", () => {
@@ -138,10 +171,13 @@ check("资源与语言包", () => {
 
 check("文档契约", () => {
 	const readme = fs.readFileSync(exists("README.md"), "utf8");
-	for (const keyword of ["大屏", "工作区隔离", "dsh-ctf-console", "scope.check", "AttackAtlas", "作战台"]) {
+	for (const keyword of [
+		"大屏", "工作区隔离", "dsh-ctf-console", "scope.check", "AttackAtlas", "作战台",
+		"队列策略", "比赛窗口", "记忆衰减", "contest.set"
+	]) {
 		assert(readme.includes(keyword), `README 缺少「${keyword}」`);
 	}
-	return "README 覆盖三类大屏 / 隔离 / 子插件";
+	return "README 覆盖大屏 / 比赛策略 / 隔离 / 子插件";
 });
 
 const width = Math.max(...checks.map((c) => c.name.length));

@@ -192,6 +192,92 @@ test("派单链路的越权写入一律拒绝，只读图谱不受写门禁影�
 	assert.equal(ro.body.challenges, 1);
 });
 
+test("调度快照只返回本工作区队列，策略与擅长模块也按工作区解析", async (t) => {
+	const { post, wsA, agentA, agentB, createdA, createdB } = await makeBoard(t);
+	const a = await post("schedule.summary", { sessionId: agentA.id });
+	assert.equal(a.body.ok, true);
+	assert.equal(a.body.workspace, wsA);
+	assert.equal(a.body.stats.total, 1);
+	const allIds = JSON.stringify(a.body.snapshot);
+	assert.equal(allIds.includes(createdB.id), false, "A 的调度页不得出现 B 的题目 id");
+	assert.equal(allIds.includes("B-only"), false, "A 的调度页不得出现 B 的题名");
+	assert.ok(a.body.snapshot.queueMode);
+	assert.ok(Array.isArray(a.body.strategy.modes));
+	assert.equal(a.body.strategy.phase.phase, "idle");
+	// 平滑算法对「有题但未解出」的模块也会给出统计，断言只含本工作区结构、不含其他工作区信息
+	assert.equal(JSON.stringify(a.body.strategy.affinity).includes("B-only"), false);
+	for (const row of a.body.strategy.affinity) {
+		assert.ok(row.rate > 0 && row.rate <= 1);
+		assert.ok(row.total >= row.solved);
+	}
+
+	const b = await post("schedule.summary", { sessionId: agentB.id });
+	assert.equal(b.body.snapshot.queued.some((row) => row.id === createdA.id), false);
+	assert.equal(b.body.stats.total, 1);
+});
+
+test("session.remove：空会话拒绝、本区可删、跨区目标不得删除", async (t) => {
+	// 空会话 id 不能匹配「未绑定驱动」的全部题目
+	{
+		const board = await makeBoard(t);
+		const empty = await board.post("session.remove", { sessionId: "" });
+		assert.equal(empty.body.ok, false);
+		assert.match(empty.body.error, /sessionId/);
+	}
+	// 合法路径：只删目标会话（B）自己的题，不碰 A 的题
+	{
+		const board = await makeBoard(t);
+		const own = await board.post("session.remove", { sessionId: board.agentB.id, deleteFiles: false });
+		assert.equal(own.body.ok, true);
+		assert.deepEqual(own.body.ids, [board.createdB.id]);
+		const state = await board.post("state.get", { sessionId: board.agentB.id, scope: "all" });
+		const ids = state.body.challenges.map((c) => c.id);
+		assert.equal(ids.includes(board.createdA.id), true);
+		assert.equal(ids.includes(board.createdB.id), false);
+	}
+	// 工作区不可解析时统一门禁拒绝：A 题不得被无上下文请求删除
+	{
+		const board = await makeBoard(t, false);
+		const cross = await board.post("session.remove", { sessionId: board.agentA.id, deleteFiles: false });
+		assert.equal(cross.body.ok, false);
+		assert.match(cross.body.error, /工作区隔离/);
+		const state = await board.post("state.get", { sessionId: board.agentB.id, scope: "all" });
+		assert.equal(state.body.challenges.some((c) => c.id === board.createdA.id), true);
+	}
+});
+
+test("比赛窗口按工作区隔离，优先级写端点受统一门禁约束", async (t) => {
+	const { post, agentA, agentB, createdA } = await makeBoard(t);
+	const endsAt = Date.now() + 30 * 60_000;
+	const set = await post("contest.set", { sessionId: agentA.id, contest: { name: "A校赛", endsAt } });
+	assert.equal(set.body.ok, true);
+	assert.equal(set.body.contest.name, "A校赛");
+	assert.equal(set.body.phase.phase, "endgame", "距结束 30 分钟进入收官阶段");
+
+	const fromA = await post("contest.get", { sessionId: agentA.id });
+	assert.equal(fromA.body.contest.name, "A校赛");
+	const fromB = await post("contest.get", { sessionId: agentB.id });
+	assert.equal(fromB.body.contest, null, "B 工作区不得看到 A 的比赛窗口");
+	assert.equal(fromB.body.phase.phase, "idle");
+
+	// 优先级写端点：本工作区可改，其他工作区题目必须被门禁拒绝。
+	const own = await post("challenge.priority", { sessionId: agentA.id, id: createdA.id, priority: "high" });
+	assert.equal(own.body.ok, true);
+	const detail = await post("challenge.get", { sessionId: agentA.id, id: createdA.id });
+	assert.equal(detail.body.challenge.priority, "high");
+	const boardB = await makeBoard(t);
+	const foreign = await boardB.post("challenge.priority", { sessionId: boardB.agentB.id, id: createdA.id, priority: "high" });
+	assert.equal(foreign.body.ok, false, "不同工作区不能改题的调度优先级");
+
+	const invalid = await post("challenge.priority", { sessionId: agentA.id, id: createdA.id, priority: "bogus" });
+	assert.equal(invalid.body.ok, false);
+	assert.match(invalid.body.error, /priority/);
+
+	const cleared = await post("contest.set", { sessionId: agentA.id, clear: true });
+	assert.equal(cleared.body.contest, null);
+	assert.equal((await post("contest.get", { sessionId: agentA.id })).body.contest, null);
+});
+
 test("全部工作区视图标记只读且 flag 台账脱敏", async (t) => {
 	const { post, agentA, createdA, tools } = await makeBoard(t);
 	await tools.get("ctf_flag_record").execute(

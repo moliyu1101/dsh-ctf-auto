@@ -22,6 +22,7 @@
 - **复盘交付**：Markdown 报告、单题 Writeup、包含脚本/产物的 tar.gz 打包。
 - **可移植打包**：自带题型卡、角色卡、脚本和测试；外部 `ctf-solver` 技能目录缺失时仍可加载自带题型卡。
 - **REDTEAM 大屏（三段视图）**：第 9 个标签，对齐上游 `dsh-redteam-model` 的两种大屏形态 —— `作战台`（LIVE 深色指挥台、实时时钟、跨会话只读聚合、模块成果分布、任务流水、风险等级占比）与 `攻击面图谱`（AttackAtlas 四态矩阵、阶段带、目标锚定、双击派单），并保留 `统计台账`（经典 KPI / 分布 / 队列 / flag 台账）。
+- **比赛策略层**：fifo / 分值优先 / 智能调度三种队列策略、手动置顶、卡点让位、按工作区的比赛窗口与收官纪律、平台分值与解出人数保留。
 - **严格工作区隔离**：会话级作用域缓存、统一写门禁、题目归属强校验、导入按工作区内去重；全局视图只读且 flag/证据脱敏。
 - **可拆分插件**：内置 `dsh-ctf-console` 只读扩展 bundle，可独立安装/卸载，从任意会话查询大屏快照与隔离自检。
 
@@ -104,6 +105,26 @@ ctf_console_scope_check()        # 独立插件工具：本区/其他区/无归�
 ```
 
 或在面板「大屏」页看隔离栅栏与状态条；HTTP 端点为 `scope.check`、`dashboard.summary`、`dashboard.redteam`、`atlas.summary`（派单指令为 `atlas.prompt`，只读）。
+
+本轮补漏：`schedule.summary` 的队列/节奏/最近完成按工作区过滤；`session.remove` 纳入统一写门禁并逐题校验归属、空会话 id 直接拒绝；`challenge.refresh` 只刷新本工作区题目；`pipeline.run` 的拉新去重与 `platform.import` 口径一致（只在本工作区内判重）。
+
+## 比赛策略层（调度优先级 / 收官纪律 / 比赛窗口）
+
+对齐上游 `ctf-playbook` 的「比赛策略层」。核心是 `lib/strategy.js` 纯函数 + 编排器 `pickNext` 选队：
+
+| 模式 | 说明 |
+|---|---|
+| `fifo`（默认） | 按入队顺序派发，与历史行为一致 |
+| `value` | 平台分值高的题优先；同分先入队者优先 |
+| `smart` | 分值 + 首通机会（0 人解出）+ 擅长模块（历史解出率）+ 卡点让位 + 等待时长 |
+
+- **手动优先级**：队列行的「置顶 / 取消置顶」调用 `challenge.priority`，手动项压过所有自动加权。
+- **卡点让位**：同题尝试 ≥ 2 次仍无结果会降权，把槽位让给新题；等待时长随时间回升，不会饿死。
+- **收官纪律**：每工作区可设置比赛窗口（`contest.set` 写入 / `contest.get` 读取 / `clear:true` 清除）。剩余比例 ≤ 15%（无开始时间时距结束 ≤ 45 分钟）进入收官阶段：先收已开题、软题快抢、不开新硬题、未提交对账。作战台显示阶段横幅，调度页显示剩余时间与建议。
+- **平台分值**：CTFd / 通用 JSON / DASCTF 的 `value`、`solves` 在导入时保留到 `challenge.platform`，用于排序与「首通机会」判定。
+- **记忆衰减**：`memoryHalfLifeDays`（默认 180 天，0 = 关闭）对打法卡**排序分**做半衰期衰减（下限 40%）；相关性阈值仍按原始相似度，旧卡只降权、不淘汰。设置页可调整。
+
+策略只决定「谁先拿到槽位」，不停止、不淘汰任何题目；`fifo` 模式与改动前完全一致。比赛窗口按工作区保存在 `<ws>/.ctf-auto/contest.json`，不会跨工作区覆盖。
 
 ## 安装
 
@@ -374,7 +395,7 @@ npm test
 - 知识库、记忆、报告、Writeup、打包、分诊、WSL、靶机探测
 - 打包文件资源和 preset 自带技能卡
 
-当前状态：**227 个测试，227 通过**（全部使用临时目录和 fake/mock 服务，不依赖真实赛事平台）。其中 `test/core/atlas.test.mjs` 覆盖四态矩阵、阶段带、赛制过滤、目标三键分账与只读脱敏；`test/core/redteam.test.mjs` 覆盖 LIVE 作战台聚合；`test/core/client-redteam.test.mjs` 用最小 React 替身展开三段视图，校验组件渲染不抛错；`test/security/workspace-isolation.test.mjs` 覆盖两个真实 HTTP 面板会话互不串扰。独立控制台插件另有 7 项测试，CI 在 Node 20/22 × Linux/Windows 矩阵执行。
+当前状态：**251 个测试，251 通过**（全部使用临时目录和 fake/mock 服务，不依赖真实赛事平台）。其中 `test/core/strategy.test.mjs` 覆盖四态之外的队列排序、收官阶段、卡点让位与目标分账隔离；`test/core/orchestrator-priority.test.mjs` 覆盖真实编排器的选队、策略上下文容错与快照过滤；`test/platform/memory.test.mjs` 覆盖时间衰减；`test/security/workspace-isolation.test.mjs` 覆盖调度快照 / 会话删除 / 比赛窗口 / 优先级的跨会话隔离。独立控制台插件另有 7 项测试，CI 在 Node 20/22 × Linux/Windows 矩阵执行。
 
 ```bash
 npm run check          # 主测试 + 子插件测试 + 离线安装自检
@@ -416,6 +437,7 @@ lib/
   dashboard.js      经典统计台账聚合层（纯函数）
   redteam.js        LIVE 任务台账作战大屏聚合层（纯函数）
   atlas.js          CTF 版 AttackAtlas 四态图谱类目与聚合层（纯函数）
+  strategy.js       比赛策略层：队列排序 / 收官阶段 / 擅长模块（纯函数）
   prompt.js         解题 prompt、flag 提取、结果分类
   client.js         DSH Web 面板客户端（三段式 REDTEAM 大屏）
   ctfd.js           CTFd 客户端

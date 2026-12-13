@@ -233,3 +233,24 @@ Token 级成本不可得：子代理 `startActivation` 的 done 只回 `{stopRea
 | 调度页（并发/排队/节奏/最近完成） | ✅（第 8 个标签） | `lib/client.js` 调度页 + CSS |
 
 当前：25 个模型工具 / 8 个面板标签 / 27 个测试文件 / 174 个单测。
+
+---
+
+## 17. 对标 `dsh-redteam-model` 审计与后续补齐（2026-12）
+
+上游 `SeaOf0/dsh-redteam-model` 全量源码已下载至 `C:/Users/田心渝/Downloads/_dsh_upstream_audit/dsh-redteam-model-main`（2720 文件 / 10 模式 / 17 插件 / 32 道门禁）。审计结论与本插件定位差异记录在对话与工作区记忆中，落地情况：
+
+| 项 | 状态 | 落点 |
+|---|---|---|
+| 作战大屏 + AttackAtlas 图谱（两种上游大屏形态） | ✅ | `lib/redteam.js` / `lib/atlas.js` / 面板三段视图 / DESIGN §31 |
+| 严格工作区隔离（会话缓存 / 统一写门禁 / 只读脱敏） | ✅ | `lib/scope.js` / DESIGN §29 |
+| 比赛策略层（分值/擅长调度、卡点让位、收官纪律、比赛窗口） | ✅ | `lib/strategy.js` / DESIGN §32 |
+| 调度/会话删除/刷新/拉新去重的隔离补漏 | ✅ | DESIGN §32.1 |
+| 记忆时间衰减 | ✅ | `lib/memory.js: memoryFreshness` / DESIGN §32.4 |
+| 独立只读子插件、离线安装自检、CI 矩阵 | ✅ | `plugins/dsh-ctf-console` / `scripts/check-install.mjs` / `.github/workflows/ci.yml` |
+| 复用上游 5 个治理插件（stage-gate / route-boost / sec-enforce / trace-vault / auto-advance） | ⏳ 未做（属于 harness 运行时层，需评估与 DSH profile 的兼容性） | — |
+| 125 篇模块卡内容扩充 | ⏳ 未做（内容工程，用户此前要求暂不填） | — |
+| 知识层赛事隔离（赛中屏蔽同届导入题解） | ⏳ 未做（已具备工作区级隔离基础，可在 `kbimport` 加 event 标签后实现） | — |
+| 真实浏览器 UI 自动化 / IDA MCP 接线 | ⏸ 未做 | — |
+
+当前基线：**lib 模块 28 个 / 251 个单测 / 面板 9 标签 / 27 个工具 + 面板端点若干**；`npm run check` 串联主测试、子插件测试与 11 项离线安装自检，全绿。

@@ -98,7 +98,9 @@ test("retry: Retry-After 秒数被尊重", async () => {
 test("throttle: minIntervalMs 生效于请求间隔", async () => {
 	await withServer({}, async ({ baseUrl }) => {
 		const sleeps = [];
-		const client = createCtfdClient({ baseUrl, token: "t", minIntervalMs: 50, sleepImpl: async (ms) => { sleeps.push(ms); } });
+		// 用远大于本地 HTTP 往返的间隔，避免并行测试负载下第一次请求耗时超过间隔导致偶发不等待。
+		// sleepImpl 是 mock，真实测试不会等待 5 秒。
+		const client = createCtfdClient({ baseUrl, token: "t", minIntervalMs: 5000, sleepImpl: async (ms) => { sleeps.push(ms); } });
 		await client.me();
 		await client.me();
 		assert.ok(sleeps.length >= 1, "第二次请求应等待最小间隔");
@@ -171,6 +173,7 @@ function startMock(options = {}) {
 							category: "crypto",
 							value: 200,
 							type: "dynamic",
+							solves: 7,
 						},
 					],
 				});
@@ -340,8 +343,11 @@ test("listChallenges: 字段归一，solved_by_me 缺省为 false", async (t) =>
 		value: 200,
 		type: "dynamic",
 		solvedByMe: false,
+		// 解出人数透传：比赛策略层据此判断「尚无人解出 · 首通机会」
+		solves: 7,
 		files: [],
 	});
+	assert.equal(Object.prototype.hasOwnProperty.call(res.data[0], "solves"), false, "平台未提供 solves 时不输出该键");
 });
 
 test("listChallenges: success/data 缺失与双层包裹都容错", async () => {

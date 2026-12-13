@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { distillCard, normalizeCard, scoreMemory, rankMemories, buildMemoryPromptSection, tokenize, extractTech } from "../../lib/memory.js";
+import { distillCard, normalizeCard, scoreMemory, memoryFreshness, rankMemories, buildMemoryPromptSection, tokenize, extractTech } from "../../lib/memory.js";
 
 const NOTES = [
 	"# Baby Python — 解题记录",
@@ -122,4 +122,37 @@ test("memory v2: normalizeCard 兼容 v1 并补齐结构", () => {
 	assert.equal(card.metrics.successRate, 0.5);
 	assert.equal(card.kind, "triage");
 	assert.deepEqual(card.prerequisites, []);
+});
+
+test("memory 衰减：半衰期使一个半衰期的卡排序分减半，相似度本身不变", () => {
+	const now = 1_770_000_000_000;
+	const base = distillCard(CH, { notes: NOTES });
+	const fresh = normalizeCard({ ...base, id: "fresh", sourceChallengeId: "c-90", updatedAt: now - 86_400_000 });
+	const stale = normalizeCard({ ...base, id: "stale", sourceChallengeId: "c-91", updatedAt: now - 180 * 86_400_000 });
+	const probe = { id: "c-2", title: "Baby Flask", category: "web", statement: "flask zip symlink 任意文件读取" };
+
+	const off = rankMemories([stale, fresh], probe, { now, halfLifeDays: 0, limit: 5 });
+	assert.deepEqual(off.map((c) => c.id), ["stale", "fresh"], "关闭衰减时保持输入顺序");
+	assert.equal(off[0].freshness, 1);
+
+	const on = rankMemories([stale, fresh], probe, { now, halfLifeDays: 180, limit: 5 });
+	assert.deepEqual(on.map((c) => c.id), ["fresh", "stale"], "旧卡被新卡压过");
+	assert.equal(on[1].ageDays, 180);
+	assert.equal(on[1].freshness, 0.5);
+	assert.equal(on[0].score, on[1].score, "相似度不随时间变化，只有排序分衰减");
+	assert.equal(on[1].rankScore, Math.round(on[1].score * 0.5 * 1000) / 1000);
+});
+
+test("memory 衰减：下限 40%，无时间戳不衰减，阈值仍按原始相似度", () => {
+	const now = 1_770_000_000_000;
+	assert.equal(memoryFreshness({ updatedAt: now - 3650 * 86_400_000 }, { now, halfLifeDays: 180 }).factor, 0.4);
+	assert.equal(memoryFreshness({}, { now, halfLifeDays: 180 }).factor, 1);
+	assert.equal(memoryFreshness({ updatedAt: now }, { now, halfLifeDays: 0 }).factor, 1);
+
+	const base = distillCard(CH, { notes: NOTES });
+	const stale = normalizeCard({ ...base, id: "stale", sourceChallengeId: "c-92", updatedAt: now - 500 * 86_400_000 });
+	const probe = { id: "c-2", title: "Baby Flask", category: "web", statement: "flask zip symlink 任意文件读取" };
+	const ranked = rankMemories([stale], probe, { now, halfLifeDays: 180, minScore: 0.3, limit: 3 });
+	assert.equal(ranked.length, 1, "低相关性判定仍用原始相似度，旧卡不会仅因时间被过滤");
+	assert.ok(ranked[0].rankScore < ranked[0].score);
 });

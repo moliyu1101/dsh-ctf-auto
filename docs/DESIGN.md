@@ -736,3 +736,48 @@ export function buildWriteup(challenge, { generatedAt, notes, files }) // → st
 ### 回归
 
 `test/core/atlas.test.mjs`（10 项）、`test/core/redteam.test.mjs`（5 项）、`test/core/client-redteam.test.mjs`（4 项：最小 React 替身展开 `OpsView` / `AtlasView` / `DashboardScreen` / `DashboardView`，检查不抛错且关键样式类齐全）、`test/security/workspace-isolation.test.mjs`（新增 2 项 HTTP 面板隔离）。主套件 **227/227 通过**，子插件 7/7，离线安装自检 10/10；`npm run check` 串联三者。
+
+---
+
+## 32. 比赛策略层与隔离补漏（v0.4）
+
+### 32.1 隔离补漏（发现的真实泄漏）
+
+审计全部 `store.list()` 调用点后修复：
+
+| 位置 | 原行为 | 修复 |
+|---|---|---|
+| `schedule.summary` | `orchestrator.snapshot()` 与全量 `store.list()` 直接进入面板，调度页显示其他工作区的题名/模块/费用 | `snapshot({ filter })` + `visibleChallenges(ws)`；`stats` 也按工作区；模型工具 `ctf_schedule` 传入 exec 工作区 |
+| `session.remove` | 不在写端点清单；按 `driverSession` 匹配后可直接 `fs.rmSync` 其他工作区的题目录；空 `sessionId` 会匹配所有无归属题 | 纳入 `PANEL_WRITE_ENDPOINTS`；空 id 拒绝；逐题 `canWrite`；返回 `denied` 明细 |
+| `challenge.refresh` | 带 `ids` 时逐点门禁只校验 `p.id`，`ids` 数组可绕过；无 ids 时刷新全平台题 | 函数内逐题 `canWrite`，无 ids 时只取 `visibleChallenges(ws)` |
+| `pipeline.run` | 拉新去重使用全量本地题，B 工作区被 A 工作区已导入的同一平台题挡住 | 去重改为 `filterByWorkspace(store.list(), ws)`，与 `platformImport` 口径一致 |
+
+### 32.2 比赛策略层 `lib/strategy.js`（纯函数）
+
+- `normalizeContest` / `contestPhase`：比赛窗口归一与阶段判定。剩余比例 ≤ `endgameRatio`（默认 15%）或距结束 ≤ 45 分钟（无开始时间时）进入收官；收官建议对齐上游「未提交对账 / 先收已开题 / 软题快抢 / 不开新硬题」。
+- `moduleAffinity`：按模块的平滑解出率 `(solved+1)/(total+2)`，只用本工作区题目统计。
+- `scoreQueued` / `rankQueue` / `pickNext`：三模式 `fifo` / `value` / `smart`。手动优先级（±10000）> 一切自动项；`smart` 综合分值（40）、首通机会（6）、擅长模块（20×rate）、卡点让位（≥2 次尝试 −15）、等待时长（0–10）；收官阶段对已开题 +40 / 软题 +20 / 新硬题 −20。每个得分项带可读原因，UI 展示「为什么它排在前面」。
+- 排序只决定槽位先后，不停止、不淘汰题目；`fifo` 与历史行为逐项一致。跨工作区选队时每道题按 `contextOf(challenge)` 解析自己的比赛阶段与擅长度，互不影响。
+
+**编排器接入**：`queueMode` 配置（默认 fifo）；`pump()` 用 `pickQueued()` 取代 `.find()`；`setStrategyContext(fn)` 供宿主注入按工作区解析的 `{phase, affinity}`；回调抛错按空上下文处理，不打断选队；`snapshot({filter})` 输出过滤后的队列、名次、得分与原因。
+
+**平台字段**：`lib/ctfd.js` 透传 `solves`（无该字段时不输出键，保持既有返回形状）；`platformImport` 把 `value` / `solves` 写入 `challenge.platform`。
+
+### 32.3 端点与面板
+
+| 端点 | 读/写 | 说明 |
+|---|---|---|
+| `strategy.summary` / `contest.get` | 只读 | 模式、比赛阶段、擅长模块、收官建议；工作区不可解析时不返回窗口与统计 |
+| `contest.set` | 写 | 保存/清除 `<ws>/.ctf-auto/contest.json`，纳入统一写门禁 |
+| `challenge.priority` | 写 | 手动置顶/靠后，纳入双重写门禁 |
+| `schedule.summary` | 只读 | 新增 `strategy` 段；队列按工作区过滤 |
+
+面板：调度页新增「队列策略」与「比赛窗口」两张卡，排队行显示分值/尝试次数/排序原因与置顶按钮；作战台在标题下显示比赛阶段横幅（收官阶段高亮并列出纪律建议）；设置页新增「记忆衰减半衰期」。
+
+### 32.4 记忆时间衰减
+
+`memoryFreshness(card, {now, halfLifeDays})` 返回 `{factor, ageDays}`：`factor = max(0.4, 0.5^(ageDays/halfLifeDays))`，一个半衰期恰好 0.5，约两个半衰期后触底 0.4。`rankMemories` / `searchMemories` 保持原始 `score` 用于阈值判定，另给 `rankScore` 用于排序；提示词对超过 90 天未更新的卡追加「注意工具版本与环境差异」。配置 `memoryHalfLifeDays`（默认 180，0 = 关闭）。
+
+### 32.5 验证
+
+新增 `test/core/strategy.test.mjs`（13 项）、`test/core/orchestrator-priority.test.mjs`（6 项）、2 项记忆衰减测试、4 项 HTTP 隔离回归、1 项 CTFd `solves` 透传断言；`test/platform/ctfd.test.mjs` 的节流测试改用 5 秒间隔（mock sleep）消除并行负载下的偶发失败。主套件 **251/251 通过**，子插件 7/7，离线安装自检 11/11。
