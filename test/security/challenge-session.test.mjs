@@ -100,13 +100,16 @@ test("ctf_spawn_worker：题会话可并行派发，结果落盘并登记到题�
 	const spawned = board.calls.slice(beforeCalls);
 	assert.equal(spawned.length, 2, "一次调用应并行派发两个 worker");
 	for (const call of spawned) {
-		assert.equal(call.request.parent.id, detail.sessionId, "worker 的父会话必须是题会话");
-		assert.equal(call.request.cwd, detail.dir, "worker 必须在同一题目录工作");
-		const promptText = call.request.prompt[0].text;
+		assert.equal(call.parent.id, detail.sessionId, "worker 的父会话必须是题会话");
+		assert.equal(call.cwd, detail.dir, "worker 必须在同一题目录工作");
+		assert.equal(call.delivery, "parent");
+		assert.ok(call.signal && typeof call.signal.addEventListener === "function", "worker 派发必须带 AbortSignal（rc.5 signal 必填）");
+		assert.equal(call.request, undefined, "rc.5 用平铺 spec：prompt/parent/cwd 不再嵌套在 request 里");
+		const promptText = call.prompt[0].text;
 		assert.match(promptText, /禁止调用 `ctf_spawn_worker`/);
 	}
-	assert.match(spawned[0].request.prompt[0].text, /侦察 \/api 入口/);
-	assert.match(spawned[1].request.prompt[0].text, /分析附件 zip 结构/);
+	assert.match(spawned[0].prompt[0].text, /侦察 \/api 入口/);
+	assert.match(spawned[1].prompt[0].text, /分析附件 zip 结构/);
 
 	// 结果文件与状态记录
 	assert.equal(fs.existsSync(path.join(detail.dir, "workers", "worker-1.md")), true);
@@ -146,7 +149,7 @@ test("ctf_spawn_worker：worker 不可递归派生，主会话被拒绝，会话
 	const spoof = await tool.execute({ task: "越权尝试" }, board.execFor(a.detail.sessionId, b.detail.dir));
 	assert.equal(spoof.ok, true);
 	const lastCall = board.calls.at(-1);
-	assert.equal(lastCall.request.cwd, a.detail.dir, "worker 实际 cwd 应回到 A 题目录");
+	assert.equal(lastCall.cwd, a.detail.dir, "worker 实际 cwd 应回到 A 题目录");
 	const afterB = await board.tools.get("ctf_solve_status").execute({ id: b.detail.id }, board.main);
 	assert.equal(afterB.data.challenge.workers.length, 0, "B 题不应被写入 worker 记录");
 });
