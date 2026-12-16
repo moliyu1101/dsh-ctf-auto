@@ -159,3 +159,10 @@ test("三段容器按模式分发，经典统计台账仍可渲染", () => {
 	});
 	assert.doesNotThrow(() => render(classic));
 });
+
+test("回归：面板骨架类名与宿主栏宽把手", () => {
+	assert.ok(SOURCE.includes('".dsh-ctf-dashshell{display:flex;flex-direction:column;gap:10px}"'), "大屏切换壳应独立成 dsh-ctf-dashshell");
+	assert.ok(!SOURCE.includes('".dsh-ctf-shell{display:flex;flex-direction:column;gap:10px}"'), "外层 .dsh-ctf-shell 不能再被大屏规则覆写成竖排");
+	assert.ok(!SOURCE.includes('return h("div", { className: "dsh-ctf-shell" },\n\t\th("div", { className: "dsh-ctf-shell-bar" },'), "DashboardScreen 不应再用外层骨架类名");
+	assert.ok(SOURCE.includes('body:has(.dsh-ctf-root.is-view) [data-width-handle]{display:none}'), "CTF 视图内应隐藏宿主栏宽拖拽把手");
+});
