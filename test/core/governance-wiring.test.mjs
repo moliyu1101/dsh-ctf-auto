@@ -103,3 +103,34 @@ test("提交门：未登记候选的 flag 直接拒绝；登记后放行到平�
 	assert.doesNotMatch(String(passed.error ?? ""), /提交门/);
 	assert.match(String(passed.error ?? ""), /平台/);
 });
+test("派单包 / 回报核验 / 复盘回放：工具接线可用且落盘", async (t) => {
+	const { tools } = makeHost(t);
+	const ws = fs.mkdtempSync(path.join(os.tmpdir(), "ctf-dispatch-ws-"));
+	const exec = { agent: { id: "s1", session: { header: { cwd: ws } }, ctx: {} } };
+	const started = await tools.get("ctf_solve_start").execute({ title: "DispatchMe", category: "web", statement: "访问 http://target 拿 flag", target: "http://target" }, exec);
+	assert.equal(started.ok, true);
+	await tools.get("ctf_graph_post").execute({ id: started.id, type: "route", state: "dead", text: "默认口令爆破" }, exec);
+	const pack = await tools.get("ctf_dispatch_pack").execute({ id: started.id, role: "solver", focus: "验证 SQL 注入", mode: "subagent" }, exec);
+	assert.equal(pack.ok, true);
+	assert.match(pack.prompt, /DispatchMe/);
+	assert.match(pack.prompt, /默认口令爆破/);
+	assert.match(pack.prompt, /禁止再派生子智能体/);
+	assert.equal(pack.call.tool, "subagent");
+	assert.ok(pack.file && fs.existsSync(path.join(started.dir, pack.file)));
+
+	const reply = await tools.get("ctf_dispatch_review").execute({ id: started.id, report: "结论：盲注成功。\n命令：```\npython scripts/solve.py\n```\n输出：flag{dispatch_ok}\n产物：scripts/solve.py", recordCandidates: true }, exec);
+	assert.equal(reply.ok, true);
+	assert.equal(reply.verdict, "candidate-needs-verify");
+	assert.equal(reply.recorded.length, 1);
+	assert.equal(reply.recorded[0].verified, false);
+	assert.ok(reply.reportFile && fs.existsSync(path.join(started.dir, reply.reportFile)));
+
+	const replay = await tools.get("ctf_replay").execute({ id: started.id, format: "writeup", save: true }, exec);
+	assert.equal(replay.ok, true);
+	assert.match(replay.text, /Writeup 草稿/);
+	assert.match(replay.text, /DispatchMe/);
+	assert.ok(replay.file && fs.existsSync(path.join(started.dir, replay.file)));
+	const md = await tools.get("ctf_replay").execute({ id: started.id, format: "md" }, exec);
+	assert.equal(md.ok, true);
+	assert.match(md.text, /复盘回放/);
+});

@@ -25,6 +25,9 @@ DSH 宿主本身可以派发子智能体；本预设已挂载原生委派工具�
 | `subagent_codex` / `subagent_claude_code` | 跨 harness 第二意见 | 仅在用户明确要求时使用（宿主暴露才可用） |
 | `ctf_spawn_worker` | 题会话内结构化并行 worker | 登记 workers/、面板可见、超时与并发受宿主配置约束 |
 
+- 派发前先用 `ctf_dispatch_pack` 生成派单包（题面/目标/已试与死路/图谱摘要/角色纪律/固定回报格式，直接作为 subagent prompt）；子代理回报后用 `ctf_dispatch_review` 做确定性核验（flag 候选证据线索、平台已拒识别、下一步），新候选只在主会话独立复现后才标 verified。
+- 交付后或赛后用 `ctf_replay` 合成时间线复盘与 writeup 草稿（`format=writeup`）。
+
 ## 与本题工具的分工
 
 - 你（题会话）负责：`ctf_graph_post` 占 intent/route → 派发子代理 → 汇总 → 独立验证 → `ctf_flag_record`。

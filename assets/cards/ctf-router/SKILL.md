@@ -27,7 +27,7 @@ description: CTF 总路由：按模块选择对应打法卡（web/pwn/reverse/cr
 3. **最小验证**：一次只验证一个假设；把命令、输出、产物路径落盘（`scripts/`、`artifacts/`）；失败路径写入 `route(dead)` + `notes.md`，不反复硬试同一路。
 4. **拿 flag**：只在题面授权范围内取出 flag；本地复现/check 器/平台回显任一验证通过后调 `ctf_flag_record` 登记（证据写清命令 + 关键输出）。
 5. **多 flag**：部分 flag 验证成功不会收口，继续找剩余 flag，直到 `verifiedCount == expectedFlags`。
-6. **复核**：交付前让独立子代理（原生 `subagent`，或 `ctf_spawn_worker` 的 `verify`/`review` 角色）按证据链复核；证据不足的 flag 不得标已验证。
+6. **复核**：交付前让独立子代理（原生 `subagent`，或 `ctf_spawn_worker` 的 `verify`/`review` 角色）按证据链复核；证据不足的 flag 不得标已验证。派单用 `ctf_dispatch_pack` 生成可直接交给子代理的提示词包，回报用 `ctf_dispatch_review` 核验证据线索，复盘/写 writeup 用 `ctf_replay`。
 
 ## 4. DSH 子智能体怎么用
 - 整板/多题：一题一个子代理；单题卡住：追加全新角度子代理（附题面 + 已试路径 + 共享图谱摘要）。
