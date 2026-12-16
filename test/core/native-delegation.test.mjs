@@ -27,6 +27,28 @@ test("ctf-auto 预设挂载 DSH 原生子智能体与工作流派发工具", () 
 	assert.ok(skillDirs.some((dir) => dir.endsWith(path.join("assets", "cards"))), "自带技能卡目录在技能目录中");
 });
 
+test("未导出 list-agents 的 DSH 版本自动跳过伴随工具且不削减原生委派能力", () => {
+	const missing = buildPresetDefinition({
+		skillSourceDir: "",
+		platform: "linux",
+		checkPackage: (name) => name !== "@deepseek-ai/dsh-tool-subagent-control/list-agents"
+	});
+	const rows = missing.definition.plugins.find((p) => p.id === "delegation").config;
+	const ids = rows.map((r) => r.id);
+	assert.ok(!ids.includes("tool-subagent-list-agents"), "宿主未导出时不挂载 list-agents");
+	assert.ok(rows.some((r) => r.name === "@deepseek-ai/dsh-tool-subagent-control"), "subagent-control 主包保留");
+	for (const id of ["tool-subagent", "tool-subagent-fork", "workflow-ptc", "tool-workflow", "tool-ralph"]) {
+		assert.ok(ids.includes(id), `原生委派能力 ${id} 保留`);
+	}
+	const present = buildPresetDefinition({
+		skillSourceDir: "",
+		platform: "linux",
+		checkPackage: (name) => name === "@deepseek-ai/dsh-tool-subagent-control/list-agents"
+	});
+	const presentRows = present.definition.plugins.find((p) => p.id === "delegation").config;
+	assert.ok(presentRows.some((r) => r.id === "tool-subagent-list-agents"), "宿主导出 list-agents 时自动恢复");
+});
+
 test("自带 ctf-orchestration 技能卡与 resident 角色卡指引原生子智能体派发", () => {
 	const card = path.join(ROOT, "assets", "cards", "ctf-orchestration", "SKILL.md");
 	assert.ok(fs.existsSync(card));
