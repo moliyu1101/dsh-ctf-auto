@@ -19,7 +19,7 @@ description: CTF 总路由：按模块选择对应打法卡（web/pwn/reverse/cr
 | crypto | 密码体制/参数/明文关系/随机性/脚本 | `ctf-crypto` |
 | misc / forensics / osint | 文件类型/隐写/流量/日志/协议/公开信息 | `ctf-forensics-misc` |
 | ad / cloud / mobile / supply | 域、云、移动端、供应链专项 | `ctf-ad` / `ctf-cloud` / `ctf-mobile` / `ctf-supply` |
-| ai/ml | 对抗样本、提示/模型泄露、分类器绕过 | 先按题面做输入输出面探测（无专属卡时回到通用闭环） |
+| ai/ml | 提示注入、系统提示泄漏、对抗样本、模型/embedding 分析 | `ctf-ai` |
 
 ## 3. 通用解题闭环
 1. **侦察**：读题面 → 列附件/目标面 → `notes.md` 写初始观察；可并行时派子代理做附件分诊/侦察。

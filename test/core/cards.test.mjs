@@ -9,12 +9,12 @@ const CARDS = path.join(ROOT, "assets", "cards");
 
 test("自带技能卡覆盖 CTF 总路由与核心模块", () => {
   const dirs = fs.readdirSync(CARDS, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
-  for (const name of ["ctf-router", "ctf-web", "ctf-crypto", "ctf-pwn", "ctf-reverse", "ctf-forensics-misc", "ctf-orchestration"]) {
+  for (const name of ["ctf-router", "ctf-web", "ctf-crypto", "ctf-pwn", "ctf-reverse", "ctf-forensics-misc", "ctf-ai", "ctf-orchestration"]) {
     assert.ok(dirs.includes(name), `缺少技能卡 ${name}`);
   }
 });
 
-const CORE_CARDS = ["ctf-router", "ctf-web", "ctf-crypto", "ctf-pwn", "ctf-reverse", "ctf-forensics-misc"];
+const CORE_CARDS = ["ctf-router", "ctf-web", "ctf-crypto", "ctf-pwn", "ctf-reverse", "ctf-forensics-misc", "ctf-ai"];
 
 test("每张技能卡有合法 frontmatter（name/description），核心模块卡含 flag 验证与防提示注入约束", () => {
   for (const dir of fs.readdirSync(CARDS, { withFileTypes: true }).filter((e) => e.isDirectory())) {
