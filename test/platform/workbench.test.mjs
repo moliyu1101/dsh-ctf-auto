@@ -272,7 +272,16 @@ test("writeText: 拒绝通过符号链接写入题目录外", (t) => {
 	const { root, challengeDir } = makeChallenge(t);
 	const outside = path.join(root, "outside.txt");
 	fs.writeFileSync(outside, "ORIGINAL");
-	fs.symlinkSync(outside, path.join(challengeDir, "notes-link.txt"));
+	try {
+		fs.symlinkSync(outside, path.join(challengeDir, "notes-link.txt"));
+	} catch (error) {
+		// Windows 非管理员/未开开发者模式时创建符号链接会 EPERM：跳过而非误报失败
+		if (error && (error.code === "EPERM" || error.code === "EACCES" || error.code === "ENOTSUP")) {
+			t.skip?.(`当前平台无法创建符号链接（${error.code}）`);
+			return;
+		}
+		throw error;
+	}
 
 	const res = writeText(challengeDir, "notes-link.txt", "OVERWRITTEN");
 	assert.equal(res.ok, false);

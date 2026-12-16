@@ -1,0 +1,105 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+import { apply } from "../../lib/index.js";
+
+function makeHost(t, presetId = "ctf-auto") {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "ctf-gov-root-"));
+	const ws = fs.mkdtempSync(path.join(os.tmpdir(), "ctf-gov-ws-"));
+	const tools = new Map();
+	const guards = [];
+	const listeners = new Map();
+	const contexts = [];
+	const disposers = [];
+	const agents = new Map();
+	const ctx = {
+		effect(fn) {
+			const dispose = fn();
+			if (typeof dispose === "function") disposers.push(dispose);
+		},
+		get(name) {
+			if (name === "agents") return { get: (sid) => agents.get(sid), roots: () => [...agents.values()] };
+			if (name === "agentPresets") return { composedPreset: () => presetId };
+			return undefined;
+		},
+		webServer: { register() { return () => {}; } },
+		tools: {
+			register(tool) { tools.set(tool.name, tool); },
+			guard(fn) { guards.push(fn); }
+		},
+		on(name, fn) {
+			const list = listeners.get(name) ?? [];
+			list.push(fn);
+			listeners.set(name, list);
+			return () => {};
+		},
+		systemPrompt: { context(definition) { contexts.push(definition); return () => {}; } }
+	};
+	apply(ctx, { rootDir: root });
+	t.after(() => { for (const dispose of disposers.reverse()) { try { dispose(); } catch { /* ignore */ } } });
+	return { root, ws, tools, guards, listeners, contexts, agents, ctx };
+}
+
+test("治理接线：guard / pre-execute / 信封 / trace 全部挂载且按 preset 生效", async (t) => {
+	const { root, ws, tools, guards, listeners, contexts, agents } = makeHost(t);
+	assert.equal(guards.length, 1, "tools.guard 已注册");
+	assert.equal((listeners.get("tools/pre-execute") ?? []).length, 1, "pre-execute 监听已挂载");
+	assert.equal((listeners.get("session/event") ?? []).length, 1, "session/event 监听已挂载");
+	const envDef = contexts.find((c) => c.name === "ctf-envelope");
+	assert.ok(envDef && envDef.order === 500, "逐轮信封已注册");
+
+	const agent = { id: "s1", session: { header: { cwd: ws } }, ctx: {} };
+	agents.set("s1", agent);
+
+	// 1) guard：危险命令被拒且落审计日志
+	const reason = guards[0]({ agent, name: "bash", arguments: { command: "rm -rf /" } });
+	assert.ok(reason && /大范围删除/.test(reason));
+	const logFile = path.join(ws, ".ctf-auto", "guard-log.md");
+	assert.ok(fs.existsSync(logFile));
+	assert.match(fs.readFileSync(logFile, "utf8"), /dangerous-ops/);
+	assert.equal(guards[0]({ agent, name: "bash", arguments: { command: "echo hi" } }), undefined);
+
+	// 2) 信封：ctf-auto 会话有文本；非 ctf-auto 会话空串
+	const envelope = envDef.text({ agent });
+	assert.match(envelope, /<ctf-envelope>/);
+	const other = makeHost(t, "other-preset");
+	assert.equal(other.contexts.find((c) => c.name === "ctf-envelope").text({ agent: { id: "x", session: { header: { cwd: ws } }, ctx: {} } }), "");
+
+	// 3) trace：session/event 配对入库，3 个工具可按工作区检索
+	const onEvent = listeners.get("session/event")[0];
+	onEvent({ id: "s1", header: { cwd: ws } }, { type: "tool/call", data: { callId: "c-1", name: "bash", arguments: { command: "nmap -p- 10.0.0.1" } } });
+	assert.equal(onEvent({ id: "s1", header: { cwd: ws } }, { type: "tool/result", data: { message: { source: { callId: "c-1" }, content: [{ type: "text", text: "429 Too Many Requests" }] } } }), undefined);
+	assert.ok(fs.existsSync(path.join(root, "traces.jsonl")));
+	const exec = { agent };
+	const searched = await tools.get("ctf_trace_search").execute({ query: "nmap" }, exec);
+	assert.equal(searched.ok, true);
+	assert.equal(searched.total, 1);
+	assert.equal(searched.rows[0].outcome, "blocked");
+	const got = await tools.get("ctf_trace_get").execute({ id: searched.rows[0].id }, exec);
+	assert.equal(got.ok, true);
+	assert.match(got.args, /nmap -p- 10\.0\.0\.1/);
+	assert.equal((await tools.get("ctf_trace_recent").execute({ limit: 5 }, exec)).rows.length, 1);
+	// 跨工作区隔离：换个工作区的 exec 查不到
+	const otherWs = fs.mkdtempSync(path.join(os.tmpdir(), "ctf-gov-other-"));
+	const otherExec = { agent: { id: "s9", session: { header: { cwd: otherWs } }, ctx: {} } };
+	assert.equal((await tools.get("ctf_trace_search").execute({ query: "nmap" }, otherExec)).total, 0);
+});
+
+test("提交门：未登记候选的 flag 直接拒绝；登记后放行到平台步骤", async (t) => {
+	const { ws, tools } = makeHost(t);
+	const exec = { agent: { id: "s1", session: { header: { cwd: ws } }, ctx: {} } };
+	const started = await tools.get("ctf_solve_start").execute({ title: "Gate", statement: "test" }, exec);
+	assert.equal(started.ok, true);
+	const blocked = await tools.get("ctf_platform_submit").execute({ id: started.id, flag: "CTF{guess}" }, exec);
+	assert.equal(blocked.ok, false);
+	assert.match(blocked.error, /提交门/);
+	const recorded = await tools.get("ctf_flag_record").execute({ id: started.id, flag: "CTF{guess}", verified: false, method: "guess", evidence: "格式推测" }, exec);
+	assert.equal(recorded.ok, true);
+	const passed = await tools.get("ctf_platform_submit").execute({ id: started.id, flag: "CTF{guess}" }, exec);
+	assert.equal(passed.ok, false);
+	assert.doesNotMatch(String(passed.error ?? ""), /提交门/);
+	assert.match(String(passed.error ?? ""), /平台/);
+});
