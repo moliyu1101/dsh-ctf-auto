@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { loadRoleText, rolePath, ROLE_NAMES } from "../../lib/roles.js";
 
 test("roles: 三张角色卡可加载且内容可辨识", () => {
-	assert.deepEqual(ROLE_NAMES.sort(), ["recon", "redteam", "resident", "reviewer", "solver"]);
+	assert.deepEqual(ROLE_NAMES.sort(), ["recon", "resident", "reviewer", "solver"]);
 	const solver = loadRoleText("solver");
 	const reviewer = loadRoleText("reviewer");
 	const recon = loadRoleText("recon");
